@@ -7,7 +7,14 @@ import android.os.ParcelFileDescriptor;
 public class CutVpnService extends VpnService {
 
     static volatile boolean active = false;
+    private static CutVpnService inst;
     private ParcelFileDescriptor pfd;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        inst = this;
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -30,14 +37,7 @@ public class CutVpnService extends VpnService {
         return START_NOT_STICKY;
     }
 
-    @Override
-    public void onRevoke() {
-        stopSelf();
-        super.onRevoke();
-    }
-
-    @Override
-    public void onDestroy() {
+    private void closeTunnel() {
         try {
             if (pfd != null) pfd.close();
         } catch (Exception ignored) {
@@ -45,6 +45,26 @@ public class CutVpnService extends VpnService {
         pfd = null;
         active = false;
         FloatService.refresh();
+    }
+
+    static void restoreNow() {
+        CutVpnService s = inst;
+        if (s != null) s.closeTunnel();
+        active = false;
+        FloatService.refresh();
+    }
+
+    @Override
+    public void onRevoke() {
+        closeTunnel();
+        stopSelf();
+        super.onRevoke();
+    }
+
+    @Override
+    public void onDestroy() {
+        closeTunnel();
+        inst = null;
         super.onDestroy();
     }
 }
