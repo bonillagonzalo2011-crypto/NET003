@@ -11,7 +11,9 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -19,12 +21,26 @@ import android.view.WindowManager;
 
 public class FloatService extends Service {
 
+    // Tiempo de espera antes de cortar la VPN (en milisegundos).
+    // 3000 = 3 segundos. Cambia este numero si quieres mas o menos tiempo.
+    private static final long CUT_DELAY_MS = 3000;
+
     static volatile boolean running = false;
     static FloatService inst;
 
     private WindowManager wm;
     private WindowManager.LayoutParams lp;
     private SnowButton btn;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean pending = false;
+    private final Runnable cutTask = new Runnable() {
+        @Override
+        public void run() {
+            pending = false;
+            startService(new Intent(FloatService.this, CutVpnService.class));
+        }
+    };
 
     @Override
     public IBinder onBind(Intent i) {
@@ -124,8 +140,12 @@ public class FloatService extends Service {
         if (CutVpnService.active) {
             CutVpnService.restoreNow();
             if (btn != null) btn.setCut(false);
+        } else if (pending) {
+            handler.removeCallbacks(cutTask);
+            pending = false;
         } else {
-            startService(new Intent(this, CutVpnService.class));
+            pending = true;
+            handler.postDelayed(cutTask, CUT_DELAY_MS);
         }
     }
 
@@ -140,61 +160,10 @@ public class FloatService extends Service {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacks(cutTask);
+        pending = false;
         try {
             if (btn != null) wm.removeView(btn);
         } catch (Exception ignored) {
         }
         btn = null;
-        CutVpnService.restoreNow();
-        stopService(new Intent(this, CutVpnService.class));
-        inst = null;
-        running = false;
-        super.onDestroy();
-    }
-
-    static class SnowButton extends View {
-        private boolean cut = false;
-        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint snow = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        SnowButton(Context c) {
-            super(c);
-            fill.setStyle(Paint.Style.FILL);
-            fill.setColor(0x40FFFFFF);
-            ring.setStyle(Paint.Style.STROKE);
-            snow.setStyle(Paint.Style.STROKE);
-            snow.setStrokeCap(Paint.Cap.ROUND);
-        }
-
-        void setCut(boolean c) {
-            cut = c;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            float d = getResources().getDisplayMetrics().density;
-            float w = getWidth();
-            float c = w / 2f;
-            int col = cut ? 0xFFE11D2E : 0xFFFFFFFF;
-
-            ring.setStrokeWidth(4 * d);
-            ring.setColor(col);
-            canvas.drawCircle(c, c, c - 2 * d, fill);
-            canvas.drawCircle(c, c, c - 2 * d, ring);
-
-            snow.setStrokeWidth(2 * d);
-            snow.setColor(col);
-            float r = w * 0.27f;
-            for (int i = 0; i < 6; i++) {
-                canvas.save();
-                canvas.rotate(i * 60, c, c);
-                canvas.drawLine(c, c, c, c - r, snow);
-                canvas.drawLine(c, c - r * 0.55f, c - r * 0.28f, c - r * 0.85f, snow);
-                canvas.drawLine(c, c - r * 0.55f, c + r * 0.28f, c - r * 0.85f, snow);
-                canvas.restore();
-            }
-        }
-    }
-}
